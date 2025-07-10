@@ -70,20 +70,20 @@ This protocol’s design and specifications allows for extensibility, future pro
 
 ## 2. How Ticknet Works
 
-### 2.1 Relationship to TickLink Technology
+### 2.1 TickLink Technology
 
 Ticklink was a technology developed that allowed data to be sent and received from anywhere in the same dimension in minecraft. It has currently some very powerful features, namely:
 - Constant delay transmissions
 - Wireless medium
 - Channel isolation
 - Collision prevention
-In order to efficiently be integrated with Ticknet more hardware was developed and the last 2 features on the above list were added. All of these properties when combined with the protocols and specifications of Ticknet allow for a system that spans the first 4 layers of the OSI model.
+In order to efficiently be integrated with Ticknet more hardware was developed and the last 2 features on the above list were added. All of these properties when combined with the protocols and specifications of Ticknet allow for a system that spans roughly the first 4 layers of the OSI model.
 
 ### 2.2 Channels and Addressing
 
 Packets are sent over **channels**. Channels with different address are independent and don't interfere with each other. There is an infinite range of channels that can be used. In fact in the most pure way a channel is only 1 bit, but 8 subchannels that share the same starting bits as the main channel are used to send data in parallel.
 
-All transmissions are done byte by byte, 1 byte every **transmission cycle**. Transmission cycles are a the time instant (game tick) in which all transmitters and receivers send/detect the channel's state. These happen continuously with a 1 second interval between cycles. It is important to know that technically there are 9 bits being used, one of these (ping bit) being on constantly throughout the transmission to mark when it starts and when it ends.
+All transmissions are done byte by byte, 1 byte every **transmission cycle**. Transmission cycles are a time instant (game tick) in which all transmitters and receivers send/detect the channel's state. These happen continuously with a 1-second interval between cycles.
 
 Each node is identified with a **static address** and that value is used to identify which channel belongs to which node. 
 Sending a packet to a specific node is as simple as broadcasting on its assigned channel. 
@@ -118,12 +118,12 @@ A packet is a data structure containing information about a message that is bein
 There are no checksums as it is traditional because no packet interference is expected.
 #### 3.1.1 Header
 The header contains 3 fields each taking up 1 byte:
-- **Magic Number:** A non zero number that starts the packet so that receivers can know when a transmission is happening. If another protocol that uses the same address range (or even Ticknet on future versions) with a different packet structure can show that by picking a different magic number. If an unknown magic number is detected then the packet is ignored. The value for Ticknet is **69**.
-- **Packet Length:** The length of the payload. This value must be be within **\[0, 24\]**.
+- **Magic Number:** A non-zero number that starts the packet so that receivers can know when a transmission is happening. If another protocol that uses the same address range (or even Ticknet on future versions) with a different packet structure can show that by picking a different magic number. If an unknown magic number is detected then the packet is ignored. The value for Ticknet is **69**.
+- **Packet Length:** The total length of the packet beyond this point, which includes sender address length and payload length. This value must be be within **\[1, 25\]**. The length right after the magic number is important for nodes to know how long to ignore/capture the data.
 - **Sender Address:** The address of the node sending the message.
 Destination address is not on the packet because it is implicitly sent on the channel (it is the channel address of where it was sent)
 #### 3.1.2 Payload
-The bytes immediately after the header are considered payload and there are as much of them as stated in the header. 
+The bytes immediately after the header are considered payload and there are as much of them as stated in the header minus 1. 
 Messages bigger than the maximum allowed must be broken down into multiple packets as Ticknet does not natively support it. The limit for payload in a packet is of 24 bytes. The reason is to give some leeway to application level headers and also be above 16 which is a nice number to segment packets.
 
 ### 3.2 Addressing scheme
@@ -132,7 +132,7 @@ Current version of Ticknet uses static address to identify a network node. Those
 Addresses must be unique and constant during the uptime of a node. As such, management of taken/available addresses is important to consider. Ticknet, says nothing regarding this, and it is subject to the individual servers and communities to manage them as they wish.
 #### 3.2.2 Dynamic addressing
 Dynamic addressing is not directly supported in this version of Ticknet, but there is nothing stopping the use of an adapter that provides a session long unique 8-bit address that the node will use as its "static address".
-Look in (TODO) for more information about Extensions/adapters or here TODO for future plans
+Look [here](#5-extensions--adapters-1) for more information about Extensions/adapters or [here](#8-future-upgrades-and-roadmap-1) for future plans.
 
 ### 3.3 Compatibility & Future proofing
 #### 3.3.1 Versioning
@@ -146,141 +146,92 @@ When the time comes, universal commands to ping nodes and ask for information su
 #### 3.3.3 Alternative protocol compatibility
 The above restrictions are for protocols that wish to use the same range of channel addresses as Ticknet, but there are alternative ways with less restrictions to not interfere with Ticknet.
 Prefixing channel numbers with a magic number would be the desired way as that adds little hardware cost, keeps the same speed and properties, and allows independent network space with zero collisions or shared network cycles.
-Alternatively, the offset in network clocks, could also work. Transmission cycles are 1hz and there are 19 other potencial game ticks that Ticknet will not be using the channels for that can be used by other protocols instead. The cost of this approach is also minimal as long as every node follows that. 
-Faster protocols that have more frequent cycles for more dense data transmission are also viable as long as they don't share cycles with Ticknet, or have a different magic number
+Alternatively, the offset in network clocks, could also work. Transmission cycles are 1hz and there are 19 other potencial game ticks (20 game tick instants per second total) that Ticknet will not be using the channels for that can be used by other protocols instead. The cost of this approach is also minimal as long as every node follows that. 
+Faster protocols that have more frequent cycles for more dense data transmission are also viable as long as they don't share cycles with Ticknet, or have a different magic number.
 
 ## 4. Ticknet Interfacing
 ### 4.1 Commands available
 The internal hardware is hidden behind a simple interface that CPUs must use. This means no shared resources are needed and the hardware will contain its own memory/buffers and will manage everything autonomously. 
 
-That interface has 2 I/O ports. The first one is the command port and is used to input command codes and receive feedback from the operations being executed. The second one is the data port and is used to input data to send and receive data transmitted.
-Before sending a command to execute on the command port, the arguments (if applicable) must be passed beforehand on the data port. When an output port is updated in response to a command, a signal is generated (for interrupt/acknowledge based systems).
+The interface is made of 4 I/O ports, that upon receiving the signal of read/write will change the internal state of the node. This means that consecutive reads are not guarenteed to read the same data, and depend on the specific port. When the port contains a new output in response to a previous input an acknowledge signal (ack) for the given port is generated. While the ack signal is not given, another operation should not be inputted to the interface.
+The input and output parts of the same port are physically separated in the hardware, so write/read as well as acks are separate. Additionally, reading from a port previously just written to will not provide the written value. Some ports will also only contain an output port (the input being physically disconnected) in the case of ports that output readonly attributes. 
 
-Below is a table containing all the commands, the arguments, and further down a brief description of what the command does and how.
-
-TODO: update table for possible errors, explain the errors and feedback of the command port
- and the bitmask each does
-
-| Command Name | Command Code | Input Data | Output Data  |
-| ------------ | ------------ | ---------- | ------------ |
-| Setup        | 0            | -          | -            |
-| Terminate    | 1            | -          | -            |
-| PutByte      | 2            | DataByte   | -            |
-| GetByte      | 4            | -          | Data         |
-| GetSender    | 7            | -          | Address      |
-| Send         | 3            | Address    | -            |
-| NextPacket   | 5            | -          | -            |
-| GetSize      | 6            | -          | # bytes left |
-
-**Setup**: starts the NIF and gets it online (internal clocks align, starts receiving from global/own channel)
-
-**Terminate**: stops the NIF and makes it offline (internal clocks align, stops receiving transmissions from global/own channel, and memory reset)
-
-**PutByte**: Takes a data byte and writes it to the transmission buffer to later be sent to the NIF whose address the user NIF is currently bound to. Excess data sent beyond the limit will not be stored and sent, and an error will be reported. 
-
-**Send**: Flushes the transmission buffer and sends the store data to the specified channel on Input Data. Header is included in the transmission by default. If no transmission was prepared, then operation will report an error and no packet will be sent.
-
-**GetByte**: Reads the next byte from the current received transmission. If a transmission is fully read, a NextPacket command needs to be issued for meaningful data to be read, otherwise this operation will return 0s and an error will be reported. 
-The first byte of a transmission will be the sender address. After that, payload data will follow byte by byte.
-
-**NextPacket**: Discards the remaining bytes unread from the current packet and prepares automatically the next one. If there is no next packet, operation will fail and an error will be reported (subsequent calls to GetByte will also fail). When all packet bytes are read, this command must be called to proceed to next one.
-
-**GetSize**: Returns how many bytes are left to read from current packet.
-
-**GetSender**: Returns who sent the current transmission.
+Here are all the ports:
+- **cmd** (input port): Command input port, takes in a command code and executes it, providing an ack signal when finished. The existing command codes are:
+	- `1`: **Setup**, starts to listen and store incoming transmissions.
+	- `2`: **Terminate**, stops listenning to incoming transmissions and wipes the memory of previously received transmissions.
+	- `4`: **NextPacket**, stops reading current received packet and gets the next one enqueued.
+- **cmd** (output port): Command output port outputs a bitmask containing information about the state of the network. 
+	- Bit 0 contains whether the interface has packets that have not been read or not. 
+	- Bit 1 contains whether the interface is currently on (listenning to incoming transmissions)
+- **data** (input port): Data input port takes the written byte and moves it to the packet buffer to later be sent. Excess data sent beyond the limit will not be stored nor sent.
+- **data** (output port): Data output port reads the next byte from the payload of the currently read received packet. If a packet is fully read, a **NextPacket** command needs to be issued for meaningful data to be read, otherwise this operation will return 0s.
+- **send** (input port): Sender input port flushes the packet buffer and schedules a transmission of the stored data to the specified channel written to this port. If sender address is 0 then this will broadcast the packet to every active node. Header is included in the packet by default.
+- **send** (output port): Sender output port reads the address of the sender of the currently read packet. If this value is 0 then no valid packet is being read.
+- **size** (output port): Size output port returns how many bytes are left in the currently read packet.
 
 ### 4.2 Example usage <a id='4_2'></a>
 There is no human code for interacting with the interface, but the following examples are written in the URCL assembly language, providing a low level view of how CPUs might interact with the network interface to perform some basic operations.
-We will assume that Command port of the TN interface will be named `TN_cmd` and Data port will be named `TN_data`.
+We will assume the names of the ports will have the `TN_` prefix for identification, so the Command port will be named `TN_cmd`.
 Additionally to make it easier, we will directly use macros to map command names to their command codes:
 ```
 // Mapping commands to their command codes
-@DEFINE SETUP 0
-@DEFINE TERMINATE 1
-@DEFINE PUT_BYTE 2
-@DEFINE SEND 3
-@DEFINE GET_BYTE 4
-@DEFINE NEXT_PACKET 5
-@DEFINE GET_SIZE 6
+@DEFINE SETUP 1
+@DEFINE TERMINATE 2
+@DEFINE NEXT_PACKET 4
 
-// Eg: Using @SETUP will replace it with 0
+// Eg: Using @SETUP will replace it with 1
 ```
 
 #### 4.2.1 Setup/terminate session
 Here is how you can setup your node to listen:
-(operations that might fail are being ignored in favor of clean code)
 ```
 OUT %TN_cmd @SETUP
-IN R0 %TN_cmd       // waiting for command result and discarding it
 // interface is now online and listenning to incoming transmissions
 
 //After some time we turn it off
 OUT %TN_cmd @TERMINATE
-IN R0 %TN_cmd       // waiting for command result and discarding it
 ```
 #### 4.2.2 Sending a transmission
 Broadcasting "Hello" to all members of the network:
 ```
 OUT %TN_cmd @SETUP
-IN R0 %TN_cmd       // waiting for command result and discarding it
 // interface is now online and listenning to incoming transmissions
 
+OUT %TN_cmd @SETUP     // interface is now online and listenning to incoming transmissions
+
 OUT %TN_data 'H'       // sending 'H' to the transmission buffer
-OUT %TN_cmd @PUT_BYTE  // puting that byte
-IN R0 %TN_cmd          // waiting for command result and discarding it
-
-OUT %TN_data 'e'
-OUT %TN_cmd @PUT_BYTE
-IN R0 %TN_cmd
+OUT %TN_data 'e'       // sending 'e' to the transmission buffer
+OUT %TN_data 'l'       // ...
 OUT %TN_data 'l'
-OUT %TN_cmd @PUT_BYTE
-IN R0 %TN_cmd
-OUT %TN_data 'l'
-OUT %TN_cmd @PUT_BYTE
-IN R0 %TN_cmd
 OUT %TN_data 'o'
-OUT %TN_cmd @PUT_BYTE
-IN R0 %TN_cmd
 
-OUT %TN_data 0
-OUT %TN_cmd @SEND
-IN R0 %TN_cmd
+OUT %TN_send 0         // sending it to global channel (broadcast)
 
 //After some time we turn it off
 OUT %TN_cmd @TERMINATE
-IN R0 %TN_cmd       // waiting for command result and discarding it
 ```
 #### 4.2.3 Receiving a transmission
 Any transmission (sent directly or broadcasted) is received in the same way with no distinction. This program will save the sender of the transmission and print the message character by character in a loop.
 ```
 OUT %TN_cmd @SETUP
-IN R0 %TN_cmd       // waiting for command result and discarding it
 // interface is now online and listenning to incoming transmissions
 
 .busy_waiting
-OUT %TN_cmd @NEXT_PACKET  // try to get the next packet
-IN R1 %TN_cmd             // save result of operation in R1
-BNZ .busy_waiting R1      // if error code != 0 try again
+	OUT %TN_cmd @NEXT_PACKET  // try to get the next packet
+	IN R1 %TN_send            // packet sender in R2
+BZR .busy_waiting R1          // if sender == 0 try again
 
-OUT %TN_cmd @GET_SIZE
-IN R0 %TN_cmd  // waiting for operation
-IN R1 %TN_data // length in R1
-
-OUT %TN_cmd @GET_SENDER
-IN R0 %TN_cmd  // waiting for operation
-IN R2 %TN_data // sender in R2
+IN R1 %TN_size                // length in R1
 
 .loop
-OUT %TN_cmd @GET_BYTE // perform getbyte operation
-IN R0 %TN_cmd         // waiting for operation
-IN R2 %TN_data        // fetch the byte
-OUT %text R2          // print character
-DEC R1 R1             // decrement the length of remaining message
-BRP .loop R1          // if length > 0 go back
+	IN R2 %TN_data            // fetch the byte
+	OUT %text R2              // print character
+	DEC R1 R1                 // decrement the length of remaining message
+BRP .loop R1                  // if length > 0 go back
 
 //After some time we turn it off
 OUT %TN_cmd @TERMINATE
-IN R0 %TN_cmd       // waiting for command result and discarding it
 ```
 
 
@@ -422,3 +373,7 @@ If you wish to contribute, join our discord server (TODO) and ask.
 
 ## 9. Glossary & References
 TODO
+
+ticklink discord
+urcl discord
+worldedit
