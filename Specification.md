@@ -34,8 +34,9 @@
 - **5.4 Byte stream transmissions**
 ### 6. Usage Guide
 - **6.1 Setting Up a Ticknet Node**
-    - 6.1.1 Required Components
-    - 6.1.2 Address Configuration
+    - 6.1.1 Choosing the right schematic
+    - 6.1.2 Getting the Schematic into Minecraft
+    - 6.1.3 Address Configuration
 - **6.2 Testing if it works**
 ### 7. Implementation Details
 - **7.1 Component Outline**
@@ -256,57 +257,90 @@ Node addresses are 8-bit and must be unique for any two online nodes. That is al
 
 As mentioned in a previous section, it is possible then to have a dynamic addressed network, even if the underlaying Ticknet network is not aware of that. As such, an Extension for dynamic addressing can be implemented and included in the nodes as long as the properties mentioned are satisfied. So even if it is not part of the current version of Ticknet, one can use this extension to have dynamic addressing.
 
-A very useful complement to this extension is a DNS that maps names into dynamic addresses, solving the problem of getting the addresses.
+A very useful complement to this extension is a DNS that maps names into dynamic addresses, solving the problem of getting the addresses. 
+This version of the specification does not provide any standard as to how this is achieved, but a possible solution is a simple discovery based protocol where nodes periodically broadcast their dynamic address on the global channel and interested nodes save that information. 
+Another more feasible information is by broadcasting a query for the dynamic address of a name and the node responding directly to the request. Both options are on the user side to implement if they wish to do so.
 
-### 5.3 Extra Ports
-As it can be seen in TODO, every operation must wait for feedback of when it is done, and optionally (it is good practice) to check for errors before proceeding. This may not sound too bad, but when repeated many times these can slow down and add a lot of undesired instructions.
+### 5.3 Less Ports
+<!--As it can be seen in the [code examples](42-example-usage-), every operation does not explicitly wait for feedback of when it is done, nor does it check for errors before proceeding.  This is a design decision, we decided that internal errors were so rare, that the only real way of errors being generated would be by missusing the interface, because some restrictions were not met or because it did not wait the required time marked by the ack.
+
+The reason was that returning a status code after each operation when repeated many times these can slow down and add a lot of undesired instructions on the controller side.
 For example: if an error occurred you might want to try again, this sort of behavior done on the cpu side must be done with loops which mean branches and for such a simple task it becomes complex pretty soon.
 
-However errors on operations only happen when there is an incorrect use of the interface, so if a program can guarantee that no error will be generated, then error checking can be skipped entirely. For common operations such as `getByte` or `putByte` they only fail when trying to exceed the limits on packet length, but on sending, making sure the data being send does not exceed the limit and on receiving, using the length field to control how many bytes are left to read ensures perfect use.
+If a program can guarantee that no error will be generated, then error checking can be skipped entirely. For common operations such as inputting another byte in the `data` port, it only fails when trying to exceed the limits on packet length, but on sending, making sure the data being send does not exceed the limit and on receiving, using the length field to control how many bytes are left to read ensures perfect use.
 
 Correct usage is not something the interface can control, but having to issue an operation to indicate the interface to update the port could be avoided if a single read/write to the data port would generate the appropriate `getByte` or `putByte` commands. 
 The same could be thought about other commands. If there is no shortage of I/O ports then each can be associated with a command as reduce the code complexity.
-When combined with perfect usage, it reduces length of programs as can be seen in the examples below.
+When combined with perfect usage, it reduces length of programs as can be seen in the examples below.-->
+
+As it can be seen in the [interface](41-commands-available-), there are 4 I/O ports that are used to operate the node. If this is a limitation in the sense that the CPU operating the interface does not have the available ports then the interface can be reduced to 2 ports:
+- `lports_cmd`: this port will be responsible to input what command is needed to be execute, or in its output variant this may output the result of said operation (error/success code).
+- `lports_data`: this port will contain the data argument needed to execute other commands, or output the result of commands.
+
+We can see how this scheme can be used by reriting the same examples in [code examples](42-example-usage-).
+
+```
+// Mapping commands to their command codes
+@DEFINE SETUP 0
+@DEFINE TERMINATE 1 
+@DEFINE PUT_BYTE 2     // equivalent to writing to data port
+@DEFINE SEND 3         // equivalent to writing to send port
+@DEFINE GET_BYTE 4     // equivalent to reading from data port
+@DEFINE NEXT_PACKET 5
+@DEFINE GET_SIZE 6     // equivalent to reading from size port
+@DEFINE GET_SENDER 7   // equivalent to reading from send port
+
+// Eg: Using @SETUP will replace it with 0
+```
 
 #### 5.3.1 Sending a transmission (revised)
 ```
-OUT %TN_xports_cmd @SETUP
+OUT %TN_lports_cmd @SETUP
 // interface is now online and listenning to incoming transmissions
 
-OUT %TN_xports_data 'H'
-OUT %TN_xports_data 'e'
-OUT %TN_xports_data 'l'
-OUT %TN_xports_data 'l'
-OUT %TN_xports_data 'o'
+OUT %TN_lports_data 'H'       // putting 'H' as argument to command
+OUT %TN_lports_cmd @PUT_BYTE  // putting what was stored ('H') in buffer
+OUT %TN_lports_data 'e'
+OUT %TN_lports_cmd @PUT_BYTE
+OUT %TN_lports_data 'l'
+OUT %TN_lports_cmd @PUT_BYTE
+// OUT %TN_lports_data 'l'
+// we did not need to set the port to 'l' twice because that value was already there
+OUT %TN_lports_cmd @PUT_BYTE  
+OUT %TN_lports_data 'o'
+OUT %TN_lports_cmd @PUT_BYTE
 
-OUT %TN_xports_send 0  // no need to check for errors:
-// memory is not full, message is not empty
+OUT %TN_lports_data 0         // sender is 0
+OUT %TN_lports_cmd @SEND
 
 //After some time we turn it off
-OUT %TN_xports_cmd @TERMINATE
+OUT %TN_lports_cmd @TERMINATE
 ```
 
 #### 5.3.2 Receiving a transmission (revised)
 ```
-OUT %TN_xports_cmd @SETUP
+OUT %TN_lports_cmd @SETUP
 // interface is now online and listenning to incoming transmissions
 
 .busy_waiting
-OUT %TN_xports_cmd @NEXT_PACKET  // try to get the next packet
-IN R1 %TN_xports_cmd             // save result of operation in R1
-BNZ .busy_waiting R1      // if error code != 0 try again
+	OUT %TN_lports_cmd @NEXT_PACKET  // try to get the next packet
+	IN R1 %TN_lports_cmd             // save result of operation in R1
+BNZ .busy_waiting R1                 // if error code != 0 try again
 
-IN R1 %TN_xports_size     // length in R1
-IN R2 %TN_xports_sender   // sender in R2
+OUT %TN_lports_cmd @GET_SIZE
+IN R1 %TN_lports_data     // length in R1
+OUT %TN_lports_cmd @GET_SENDER
+IN R2 %TN_lports_data     // sender in R2
 
 .loop
-IN R2 %TN_xports_data // fetch the byte
-OUT %text R2          // print character
-DEC R1 R1             // decrement the length of remaining message
-BRP .loop R1          // if length > 0 go back
+	OUT %TN_lports_cmd @GET_BYTE
+	IN R2 %TN_lports_data // fetch the byte
+	OUT %text R2          // print character
+	DEC R1 R1             // decrement the length of remaining message
+BRP .loop R1              // if length > 0 go back
 
 //After some time we turn it off
-OUT %TN_xports_cmd @TERMINATE
+OUT %TN_lports_cmd @TERMINATE
 ```
 
 ### 5.4 Byte stream transmissions
@@ -315,39 +349,68 @@ Ticknet by default behaves a lot like UDP being message oriented instead of a co
 Just like the previous cases, an adapter is the solution presented. It groups sections of the byte stream in the same packet and sends them whenever they get full. To make sure no unsent bytes get trapped indefinitely waiting for more data to fill the buffer, it is possible to flush the buffers on demand.
 On the receiving end, bytes are read in sequence just like normal, but on the end of a packet, it will automatically get the next one (if available) to provide a continuous stream of data.
 
+The controls of the adapter are identical to those of the original interface. While sending it will automatically insert some send operations when the buffer is full, and while receiving it will skip packets until a new one from the same sender is found and reads continuously.
+This adaptor does not handle well multiple stream from multiple nodes at the same time , and it is up to the user to configure the destination address on the `send` port for which node the connection is currently established with.
+
 ## 6. Usage Guide
 ### 6.1 Setting Up a Ticknet Node
-#### 6.1.1 Required Components
+
 Before thinking about pasting the Ticknet nodes and starting communications, it is important to consider what kind of network is desired. The different properties and necessities will likely influence which version and even which adapters/extensions are going to be recommended.
 Another important factor is the possible existence of another competing wireless communication protocol that might conflict your server. If none exist then follow the instructions below.
+#### 6.1.1 Choosing the right schematic
+
 
 The names of the schematics follow a pattern to be easily identified: `TN_v<version>_<addressing>_<bits>_<extras>.schem`
 - `version` represents which version of the protocol it is using
 - `addressing` tells what kind of addressing mode it is using. It can be:
 	- `static`->  the default
-	- `dynamic` -> using the dynamic addressing extension (explained in TODO)
+	- `dynamic` -> using the dynamic addressing extension (explained in [this section](#52-dynamic-addresses))
 - `bits` tells you how many bits the I/O ports are. Currently there is support for: `4b`, `8b`, `16b`
 - `extras` are for any other adapters to the interface. There can be multiple ones combined:
-	- `stream` it makes the network interface work with streams instead of packets
-	- `xports` it uses the version that has extra ports for each common command.
+	- `stream` it makes the network interface work with streams instead of packets (more information [here](#54-byte-stream-transmissions))
+	- `lports` it uses the version that has less ports for each common command (more information [here](#53-less-ports)).
 
-The simplest and most compatible (but not most efficient) version is the default: `TN_v1_0_static_8b.schem`
+The simples (and most efficient) version is the default: `TN_v1.0.1_static_8b.schem`
 
-When efficiency of interaction is needed then `xports` will use more ports to make communication easier: `TN_v1_0_static_8b_xports.schem`
+When 4 I/O ports are not available using `lports` will reduce that number to 2 ports to allow for control at a little less efficiency: `TN_v1.0.1_static_8b_lports.schem`
 
-For big servers where there will be hundreds of unique Ticknet devices (> 250) addresses would run out, so dynamic addressing should be used: `TN_v1_0_dynamic_8b.schem`
+For big servers where there will be hundreds of unique Ticknet devices (> 250) addresses would run out, so dynamic addressing can be used: `TN_v1.0.1_dynamic_8b.schem`
 
-If you are still unsure of which you should choose, come talk to us on Ticknet discord: TODO
+If you are still unsure of which you should choose, come talk to us on Ticknet [discord](https://discord.gg/fxMHSXdhYS).
 
-After choosing the schematic, download it, drag it into the schematics folder of your server (needs worldedit TODO link) or get access to it however your server does it, and paste it (`/paste`) in a clear space so you know what it looks like, and so you can later avoid breaking the nearby builds.
-In order to have it paste correctly you need to run the command: `/perf off`. This will ensure the initial state of the build is preserved and blocks wont update on pasting.
+<!--After choosing the schematic, head over to `schematics/release` folder of this repository, download the chosen schematic file, drag it into the schematics folder of your server or get access to it however your server does it, and paste it (`/paste`) in a clear space so you know what it looks like, and so you can later avoid breaking the nearby builds.
+In order to have it paste correctly you need to run the command: `/perf off`. This will ensure the initial state of the build is preserved and blocks wont update on pasting.-->
 
-#### 6.1.2 Address Configuration
-If you chose static address your build will come with the default value of 0 for your address. This is an invalid address and you will need to change it to a suitable value in order to operate it. There can never be two nodes with the same address online at the same time, so check with your server's management, or simply asking online players which addresses are taken.
+After choosing the schematic, you just need to get it physically on your minecraft world. Read carefully the next information so you can follow all the steps correctly and have it pasted without any issues.
+
+#### 6.1.2 Getting the Schematic into Minecraft
+
+**WARNING:** the current versions are not rotation invariant, so **do NOT rotate** the schematic with world edit before pasting as that will break it. We are actively working on removing this limitation.
+
+The node needs direct sky light access in some locations so be sure to not cover that with any solid block. The time of day is irrelevant for the build and it will work regardless.
+A good practice is to paste the schematic in an empty area (or delete any previously existing redstone) and avoid moving it with the `move` command. It is recommended you paste again in the desired location.
+
+The wireless technology is perfectly vanilla compatible, however some problems might arise in singleplayer, and as such it is recommended that a local server is used or [this mod]([https://github.com/MESLewis/local-server-entity-id-fix/](https://github.com/MESLewis/local-server-entity-id-fix/ "https://github.com/MESLewis/local-server-entity-id-fix/")) applied.
+The safest bet is just a redstone server that has entities enabled as dropping shulkers and items are a requirement.
+
+Here is the step by step process:
+1. Browse the `schematics/release` folder for the available nodes (for a simple default pick `TN_v1.0.1_static_8b.schem`)
+2. Download the selected `.schem` file.
+3. Put the file into the schems folder of worldedit (if folder does not exist, create like shown)
+	- In Bukkit/Spigot servers: `.minecraft/config/worldedit/schematics`
+	- In Forge/Fabric/SinglePlayer: `.minecraft/plugins/WorldEdit/schematics`
+	- Use your server's schematic manager if the files are not accessible directly or ask the staff for assistance.
+4. Run the following minecraft commands on the console in order:
+	1. `//perf off`
+	2. `//schem load <schem>` where `<schem>` is the schematic file name.
+	3. `//paste -a`
+5. Input a unique static address (if your schematic uses static addressing)
+
+#### 6.1.3 Address Configuration
+If you chose static address your build will come with the default value of 0 for your address. This is an invalid address and you will need to change it to a suitable value in order to operate it. You can find that setting in the side of the build where it leads to a red concrete wire.
+There should never be two nodes with the same address online at the same time, so check with your server's management, or simply ask online players which addresses are currently taken.
 ### 6.2 Testing if it works
-In order to know if it works, you can run some operations manually with two identical instances of your schematic. We recommend sending a value from one to the other (examples in TODO) and if that works fine, then all should be fine.
-
-If there was some issue, you can try the same steps again carefully to make sure you did not forget any important detail. If you are sure that you followed it correctly and it is still not working, then ask for help in our discord: TODO
+In order to know if it works, you can run some operations manually with two identical instances of your schematic. Test some of the [code examples](42-example-usage-) by inputting the ports manually and checking for the desired behaviour. If anything goes wrong and you are confident you followed the instructions carefully, you can ask for help directly in our [discord](https://discord.gg/fxMHSXdhYS) server.
 
 ## 7. Implementation Details
 TODO explain what each parts does and post pictures of it (when it is done)
@@ -363,17 +426,36 @@ This method relies on the fact that a channel can be created with no attacker. I
 
 #### 8.1.2 Dynamic addressing
 
-As mentioned in the previous section (TODO), static address has the issue that 2 network addresses cannot be equal at the same time. A true plug and play node should not have to check all addresses online (and possibly not online that might turn on), but rather take a free address and adjust automatically.
+As mentioned in a [previous section](#52-dynamic-addresses), static address has the issue that 2 network addresses cannot be equal at the same time. A true plug and play node should not have to check all addresses online (and possibly not online that might turn on), but rather take a free address and adjust automatically.
+With this goal in mind future versions of TickNet will address this issue for good.
 
 ### 8.2 Community Contributions and Modifications
-Ticknet started as a small project, with very few people working on it, but while adoption becomes widespread, we expect interested people to want to contribute to it. That can be done by done by improving the specifications/standards, developing the needed hardware for them. 
-Alternatively, certain extensions and adapters for specific purposes can be done to lower the barrier or improve efficiency when interacting with it.
+Ticknet started as a small project, with very few people working on it, but while adoption becomes widespread, we expect interested people to want to contribute to it. That can be done by done by improving the specifications/standards and/or developing the needed hardware for them. 
 
-If you wish to contribute, join our discord server (TODO) and ask.
+Alternatively, certain extensions and adapters for specific purposes can be done to lower the barrier or improve efficiency when interacting with it. These dont require a lot of knowledge about the underlaying technology, just how the interface is setup, so its a perfect entry point for those that wish to start somewhere.
+
+If you wish to contribute, join our [discord](https://discord.gg/fxMHSXdhYS) server and ask.
 
 ## 9. Glossary & References
-TODO
 
-ticklink discord
-urcl discord
-worldedit
+### 9.1 Glossary of Terms
+
+- NIF (network interface) -> Collection of systems that represent a Node in the Network. Each NIF has a unique identifier (its address). By interfacing with the NIF one can send data and receive data from other nodes
+- Packet -> The raw bytes that are sent between NIFs. They have the following format: Magic number + Length + Sender Address + Payload Data
+- Channel -> Means through which communication between nodes is done. There are infinite channels that work independently in parallel. Each channel can be identified with a positive integer (channel ID).
+- Public Channel -> A channel that every node can read or write data to. Public Channels work as inboxes for nodes. The owner of a channel is the node whose address matches the channel ID. There are 256 public channels.
+- Global Channel -> The public channel that has no owner (ID = 0). Every transmission made here is a broadcast that will should be received by every node.
+- Transmission Cycle ->  Synchronized interval at which data can be sent to a channel. 1 byte of data is sent alongside the ping bit.
+- Ping bit -> Bit sent alongside the useful data that is always set to 1 when a transmission is happening. This should warn receivers that the channel is busy with a transmission in the current cycle
+- TickLink -> Set of Minecraft technologies that allow information to be sent wireless from a transmitter to a receiver.
+- Transciever -> Hardware that allows for transmitting and receiving data simultaneously.
+
+### 9.2 References and External Links
+
+[TickNet Discord](https://discord.gg/fxMHSXdhYS): This is where we post development updates, engage in discussion, recreation and ask for help when something is wrong. Feel free to join and say hi!
+
+[URCL Discord](https://discord.gg/Nv8jzWg5j8): This is the best place to learn about URCL asm language that was used for our code examples. If you are interested in learning about that, then ask there.
+
+[Worldedit](https://www.curseforge.com/minecraft/mc-mods/worldedit): A server side mod for loading and pasting schematics into your minecraft world. Essential to using TickNet.
+
+[IETF rfc2119](https://datatracker.ietf.org/doc/html/rfc2119 "https://datatracker.ietf.org/doc/html/rfc2119"): The standard from which the meaning that common words in specification documents (such as "Must" and "Should") are meant to be interpreted as.
